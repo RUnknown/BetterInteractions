@@ -1,0 +1,96 @@
+name: Release
+
+# 手动发布：Actions -> Release -> Run workflow，输入 vX.Y.Z。
+# 构建需要游戏 BepInEx（core 与 interop），因此使用自托管 Windows runner；
+# 仓库 secret GAME_BEPINEX_ROOT 指向该 runner 上的 BepInEx 目录。
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (vX.Y.Z)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, windows]
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag and version
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ inputs.tag }}'
+          if ($tag -notmatch '^v\d+\.\d+\.\d+$') { throw "Tag must look like v1.2.3 (got '$tag')" }
+          $plugin = Get-Content 'src/BetterInteractions/Plugin.cs' -Raw -Encoding UTF8
+          if ($plugin -notmatch 'const string PluginVersion = "([^"]+)"') { throw 'PluginVersion not found' }
+          $version = $Matches[1]
+          if ($tag.Substring(1) -ne $version) { throw "Tag $tag does not match PluginVersion $version" }
+
+      - name: Write LocalGame.props
+        shell: pwsh
+        env:
+          GAME_BEPINEX_ROOT: ${{ secrets.GAME_BEPINEX_ROOT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = $env:GAME_BEPINEX_ROOT
+          if (-not $root) { throw 'Set repository secret GAME_BEPINEX_ROOT to the BepInEx directory on the runner.' }
+          if (-not (Test-Path (Join-Path $root 'core/BepInEx.Core.dll'))) { throw "GAME_BEPINEX_ROOT has no core/BepInEx.Core.dll: $root" }
+          if (-not (Test-Path (Join-Path $root 'interop'))) { throw "GAME_BEPINEX_ROOT has no interop directory: $root" }
+          $nl = [string][char]10
+          $xml = @('<Project>','  <PropertyGroup>',"    <GameBepInExRoot>$root</GameBepInExRoot>",'  </PropertyGroup>','</Project>','') -join $nl
+          [IO.File]::WriteAllText((Join-Path (Get-Location) 'LocalGame.props'), $xml, (New-Object Text.UTF8Encoding($false)))
+
+      - name: Build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          dotnet build src/BetterInteractions/BetterInteractions.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw "dotnet build failed: $LASTEXITCODE" }
+
+      - name: Test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $dll = 'src/BetterInteractions/bin/Release/net6.0/BetterInteractions.dll'
+          pwsh -NoProfile -File src/BetterInteractions/tests/test.ps1 -AssemblyPath $dll
+          if ($LASTEXITCODE -ne 0) { throw "test.ps1 failed: $LASTEXITCODE" }
+          pwsh -NoProfile -File src/BetterInteractions/tests/host-lifecycle.ps1
+          if ($LASTEXITCODE -ne 0) { throw "host-lifecycle.ps1 failed: $LASTEXITCODE" }
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          pwsh -NoProfile -File tools/package-release.ps1 -Tag '${{ inputs.tag }}' -Dll 'src/BetterInteractions/bin/Release/net6.0/BetterInteractions.dll'
+          if ($LASTEXITCODE -ne 0) { throw "package-release.ps1 failed: $LASTEXITCODE" }
+
+      - name: Create GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = '${{ inputs.tag }}'
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { throw "Release $tag already exists" }
+          $zip = Get-ChildItem 'dist/BetterInteractions-*.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'Release zip not found' }
+          gh release create $tag $zip.FullName --target $env:GITHUB_SHA --title "BetterInteractions $tag" --notes-file CHANGELOG.md
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed: $LASTEXITCODE" }
