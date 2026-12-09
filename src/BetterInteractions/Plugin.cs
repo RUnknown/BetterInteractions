@@ -1,11 +1,11 @@
-﻿using System.Globalization;
+﻿using System;
+using System.Globalization;
 using BepInEx;
 using BepInEx.Unity.IL2CPP;
 using HarmonyLib;
 using KingdomMod.BetterInteractions.Data;
 using KingdomMod.ModShared.Core;
 using KingdomMod.ModShared.Ktc;
-using UnityEngine;
 
 namespace KingdomMod.BetterInteractions;
 
@@ -28,7 +28,7 @@ public sealed class Plugin : BasePlugin
     public const string PluginName = "更好的交互";
 
     /// <summary>当前版本；与工程文件 <c>Version</c> 保持一致。</summary>
-    public const string PluginVersion = "1.0.0";
+    public const string PluginVersion = "1.0.1";
 
     /// <summary>本插件持有的 Harmony 实例；宿主最终卸载时按 GUID 撤销。</summary>
     internal static Harmony Harmony;
@@ -42,12 +42,11 @@ public sealed class Plugin : BasePlugin
         Instance = this;
         ConfigMenuProbe.Init("[BetterInteractions]", Log);
         CardStyles.Configure(Log, ModId);
-        var english = !IsChinese(Application.systemLanguage);
+        InteractionLocale.Sync(ReadGameLanguage());
         MapNames.Configure(
-            key => SharedName(key, english, key),
-            (key, fallback) => SharedName(key, english, fallback),
-            (key, arg) => string.Format(CultureInfo.InvariantCulture, SharedName(key, english, key), arg));
-        InteractionText.Configure(english);
+            key => SharedName(key, InteractionLocale.English, key),
+            (key, fallback) => SharedName(key, InteractionLocale.English, fallback),
+            (key, arg) => string.Format(CultureInfo.InvariantCulture, SharedName(key, InteractionLocale.English, key), arg));
         Harmony = new Harmony(PluginGuid);
         HoldBuy.Initialize();
         try
@@ -61,8 +60,20 @@ public sealed class Plugin : BasePlugin
         AddComponent<BetterInteractionsHost>();
     }
 
-    private static bool IsChinese(SystemLanguage language)
-        => language == SystemLanguage.ChineseSimplified || language == SystemLanguage.ChineseTraditional;
+    /// <summary>读取游戏当前语言码；不可用时返回空串（按英文兜底）。</summary>
+    /// <remarks>对应 <c>Language.current.languageCode</c>，随游戏菜单语言切换而变化。</remarks>
+    internal static string ReadGameLanguage()
+    {
+        try
+        {
+            var texts = global::Language.current;
+            return texts ? texts.languageCode : string.Empty;
+        }
+        catch (Exception)
+        {
+            return string.Empty;
+        }
+    }
 
     private static string SharedName(string key, bool english, string fallback)
     {

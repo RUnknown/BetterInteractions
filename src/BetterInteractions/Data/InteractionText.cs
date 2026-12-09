@@ -5,18 +5,10 @@
 /// </summary>
 internal static class InteractionText
 {
-    private static bool _english = true;
-
-    /// <summary>按系统语言选内置中英表；无配置项。</summary>
-    internal static void Configure(bool english)
-    {
-        _english = english;
-    }
-
     /// <summary>币种枚举名 → 内置显示名；未覆盖的原样返回。</summary>
     internal static string Currency(string currency)
     {
-        if (_english)
+        if (InteractionLocale.English)
         {
             switch (currency ?? string.Empty)
             {

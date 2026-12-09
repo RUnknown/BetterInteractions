@@ -2,7 +2,7 @@
 
 **Kingdom Two Crowns 插件：长按续买、空地连续撒币、附近交互标签。**
 
-Version 1.0.0 · BepInEx 6 (IL2CPP) · MIT · [Changelog](CHANGELOG.md)
+Version 1.0.1 · BepInEx 6 (IL2CPP) · MIT · [Changelog](CHANGELOG.md)
 
 [中文](#中文) · [English](#english)
 

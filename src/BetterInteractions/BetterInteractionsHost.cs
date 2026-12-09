@@ -1,5 +1,6 @@
 ﻿using System;
 using BepInEx.Unity.IL2CPP;
+using KingdomMod.BetterInteractions.Data;
 using KingdomMod.BetterInteractions.Hud;
 using KingdomMod.ModShared.Core;
 using UnityEngine;
@@ -15,9 +16,11 @@ namespace KingdomMod.BetterInteractions;
 public sealed class BetterInteractionsHost : MonoBehaviour
 {
     private const float SampleInterval = 1f;
+    private const float LanguagePollInterval = 0.25f;
 
     private readonly NearbyLabel _nearby = new NearbyLabel();
 
+    private float _nextLanguagePoll;
     private float _nextSample;
     private bool _playing;
     private bool _wasPlaying;
@@ -28,14 +31,29 @@ public sealed class BetterInteractionsHost : MonoBehaviour
     private void Awake()
     {
         DontDestroyOnLoad(gameObject);
+        SyncLanguage();
     }
 
     private void Update()
     {
         var now = Time.unscaledTime;
+        if (now >= _nextLanguagePoll)
+        {
+            _nextLanguagePoll = now + LanguagePollInterval;
+            SyncLanguage();
+        }
         if (now < _nextSample) return;
         _nextSample = now + SampleInterval;
         Sample();
+    }
+
+    /// <summary>语言码变化时清逐槽文本与锚点缓存，下一次 Repaint 用新词条重画。</summary>
+    private void SyncLanguage()
+    {
+        if (!InteractionLocale.Sync(Plugin.ReadGameLanguage())) return;
+        _nearby.Reset();
+        Plugin.Instance?.Log.LogInfo("[BetterInteractions] 语言已切换：" + InteractionLocale.Code // i18n-exempt: 日志
+            + (InteractionLocale.English ? "（英文）" : "（中文）"));
     }
 
     /// <summary>采样游玩态、生成态与岛号；首次 0→真岛号不额外复位。</summary>

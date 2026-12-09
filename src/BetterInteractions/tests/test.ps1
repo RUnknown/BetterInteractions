@@ -10,8 +10,8 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
-$expectedSteps = 19
-if ($StaticOnly) { $expectedSteps = 18 }
+$expectedSteps = 20
+if ($StaticOnly) { $expectedSteps = 19 }
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '../../..')
 $pluginDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -250,9 +250,10 @@ $names = Get-Content -LiteralPath (Join-Path $pluginDir '../ModShared/ktc/MapNam
 $en = [regex]::Matches($names, '\{ "name\.', 'IgnoreCase').Count
 $interaction = Read-Source 'Data/InteractionText.cs'
 if ($en -eq 478 -and $names -notmatch 'card\.nearby\.free' -and $interaction -notmatch 'free' -and
-    $plug -match 'MapNames\.Configure' -and $plug -match 'InteractionText\.Configure') {
-    Step-Pass 'names' '中英各 239 键；名称/币种都注入；Free 文案与键均已删除'
-} else { Step-Fail 'names' "name 条目 $en（期望 478），名称注入或 Free 残留检查失败" }
+    $plug -match 'MapNames\.Configure' -and $plug -match 'InteractionLocale\.Sync\(' -and
+    $plug -notmatch 'Application\.systemLanguage') {
+    Step-Pass 'names' '中英各 239 键；名称/币种随游戏语言；Free 文案与键均已删除'
+} else { Step-Fail 'names' "name 条目 $en（期望 478），语言接线或 Free 残留检查失败" }
 
 # 13 币种文案：中英各 8 键，零价留空
 $currencyOk = $interaction -match 'case "Coins": return "金币"' -and
@@ -344,6 +345,46 @@ try {
     else { Step-Fail 'coin-buy-guard' "判定偏差：$($buyBad -join ',')；source=$sourceOk" }
 }
 catch { Step-Fail 'coin-buy-guard' "编译/执行失败：$_" }
+
+
+
+# 14 语言跟随：游戏语言码判中英，切换事件刷缓存
+try {
+    $locale = Read-Source 'Data/InteractionLocale.cs'
+    $probe = $locale -replace 'namespace KingdomMod\.BetterInteractions\.Data;', 'namespace LocaleProbe {'
+    $probe = $probe.Replace('internal ', 'public ') + "`n}"
+    Add-Type -TypeDefinition $probe -Language CSharp
+    $zhCodes = @('zh-hans', 'zh-hant', 'zh-Hans', 'zh_CN', 'Chinese Simplified')
+    $enCodes = @('en', 'de', 'ja', 'fr', '', $null)
+    $zhBad = @($zhCodes | Where-Object { -not [LocaleProbe.InteractionLocale]::IsChineseCode($_) })
+    $enBad = @($enCodes | Where-Object { [LocaleProbe.InteractionLocale]::IsChineseCode($_) })
+    $syncOk = [LocaleProbe.InteractionLocale]::Sync('zh-hans') -and
+        -not [LocaleProbe.InteractionLocale]::English -and
+        -not [LocaleProbe.InteractionLocale]::Sync('zh-hans') -and
+        [LocaleProbe.InteractionLocale]::Sync('de') -and
+        [LocaleProbe.InteractionLocale]::English
+    $gameReadOk = $plug -match 'Language\.current\.languageCode' -and $plug -notmatch 'Application\.systemLanguage'
+    $match = [regex]::Match($hostSrc, '(?s)private void SyncLanguage\(\)\s*\{(?<body>.*?)\r?\n    \}')
+    $body = if ($match.Success) { $match.Groups['body'].Value } else { '' }
+    $branch = '(?s)if\s*\(!InteractionLocale\.Sync\(Plugin\.ReadGameLanguage\(\)\)\)\s*return;\s*_nearby\.Reset\(\);'
+    $branchOk = $body -match $branch
+    $pollOk = $hostSrc -match 'LanguagePollInterval = 0\.25f' -and
+        $hostSrc -match 'now >= _nextLanguagePoll' -and $hostSrc -match '_nextLanguagePoll = now \+ LanguagePollInterval'
+    # 红能力：删掉缓存刷新、或把它挪出切换分支，都必须判红
+    $ifLine = 'if (!InteractionLocale.Sync(Plugin.ReadGameLanguage())) return;'
+    $resetLine = '_nearby.Reset();'
+    $delete = $body.Replace($resetLine, '')
+    $moved = $body.Replace("$ifLine`n        $resetLine", "$resetLine`n        $ifLine")
+    $red = $delete -notmatch '_nearby\.Reset\(\)' -and $moved -notmatch $branch
+    $ok = $zhBad.Count -eq 0 -and $enBad.Count -eq 0 -and $syncOk -and $gameReadOk -and
+        $branchOk -and $pollOk -and $red
+    if ($ok) {
+        Step-Pass 'i18n-runtime' '游戏语言码判中英；两种中文共用中文表，其余英文；轮询切换刷缓存'
+    } else {
+        Step-Fail 'i18n-runtime' "zhBad=$($zhBad -join ',') enBad=$($enBad -join ',') sync=$syncOk read=$gameReadOk branch=$branchOk poll=$pollOk red=$red"
+    }
+}
+catch { Step-Fail 'i18n-runtime' "检查失败：$_" }
 
 if ($failed.Count -gt 0) {
     "失败 $($failed.Count)/$expectedSteps：$($failed -join '、')"
