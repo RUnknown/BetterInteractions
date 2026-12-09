@@ -1,0 +1,77 @@
+<Project>
+
+  <!-- BepInEx 6 纯 IL2CPP 插件的共享构建契约。工程显式 Import 本文件；调用方只提供
+       GameBepInExRoot 与 BepInExPluginsPath 两个对外属性。路径按本文件自身位置推导，
+       因此 <repo>/mods/ModShared/ 与 <repo>/src/ModShared/ 两种布局都能解析到仓库根。 -->
+
+  <PropertyGroup>
+    <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\..\'))</RepoRoot>
+  </PropertyGroup>
+
+  <!-- 仓库根没有 game 链接时用 LocalGame.props 覆盖；该文件不入库。 -->
+  <Import Project="$(RepoRoot)LocalGame.props" Condition="Exists('$(RepoRoot)LocalGame.props')" />
+
+  <PropertyGroup>
+    <GameBepInExRoot Condition="'$(GameBepInExRoot)' == ''">$(RepoRoot)game\BepInEx</GameBepInExRoot>
+    <TargetFramework>net6.0</TargetFramework>
+    <AppendTargetFrameworkToOutputPath>true</AppendTargetFrameworkToOutputPath>
+    <LangVersion>10</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink>false</EnableSourceLink>
+    <!-- Release 下启用 CI 路径映射：PDB 的源码路径归一化为 /_/，不写入本机绝对路径；Debug 保留原路径便于调试。 -->
+    <ContinuousIntegrationBuild Condition="'$(Configuration)' == 'Release'">true</ContinuousIntegrationBuild>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="tests\**" />
+
+    <Reference Include="BepInEx.Core">
+      <HintPath>$(GameBepInExRoot)\core\BepInEx.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Unity.Common">
+      <HintPath>$(GameBepInExRoot)\core\BepInEx.Unity.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="BepInEx.Unity.IL2CPP">
+      <HintPath>$(GameBepInExRoot)\core\BepInEx.Unity.IL2CPP.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Common">
+      <HintPath>$(GameBepInExRoot)\core\Il2CppInterop.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.Runtime">
+      <HintPath>$(GameBepInExRoot)\core\Il2CppInterop.Runtime.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Il2CppInterop.HarmonySupport">
+      <HintPath>$(GameBepInExRoot)\core\Il2CppInterop.HarmonySupport.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="0Harmony">
+      <HintPath>$(GameBepInExRoot)\core\0Harmony.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+
+    <ReferencePath Include="$(GameBepInExRoot)\interop\*.dll" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <BepInExPluginsDir Condition="'$(BepInExPluginsPath)' != ''">$([System.IO.Path]::GetFullPath($([System.IO.Path]::Combine('$(RepoRoot)', '$(BepInExPluginsPath)', '$(AssemblyName)'))))</BepInExPluginsDir>
+  </PropertyGroup>
+
+  <Target Name="ValidateGameRoot" BeforeTargets="PrepareForBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Error Condition="!Exists('$(GameBepInExRoot)')" Text="找不到游戏 BepInEx 根目录 [$(GameBepInExRoot)]；请创建 game 链接，或在仓库根放 LocalGame.props 设置 GameBepInExRoot。" />
+  </Target>
+
+  <Target Name="DeployToPlugins" AfterTargets="Build" Condition="'$(BepInExPluginsPath)' != ''">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(BepInExPluginsDir)/" />
+    <Copy SourceFiles="$(TargetDir)$(AssemblyName).pdb" DestinationFolder="$(BepInExPluginsDir)/" Condition="Exists('$(TargetDir)$(AssemblyName).pdb')" />
+  </Target>
+
+</Project>

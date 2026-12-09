@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 共享构建契约（TFM / 语言版本 / 可复现性 / 编译引用 / DeployToPlugins）见 ../ModShared/core/build/BepInExMod.props -->
+  <Import Project="..\ModShared\core\build\BepInExMod.props" />
+
+  <PropertyGroup>
+    <AssemblyName>BetterInteractions</AssemblyName>
+    <RootNamespace>KingdomMod.BetterInteractions</RootNamespace>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 两个能力都常开：core 的字体/样式/绘制与 KTC 的名称映射源码各编进本程序集。 -->
+    <Compile Include="..\ModShared\core\ConfigMenuProbe.cs" Link="ConfigMenuProbe.cs" />
+    <Compile Include="..\ModShared\core\CjkFont.cs" Link="CjkFont.cs" />
+    <Compile Include="..\ModShared\core\TextDraw.cs" Link="TextDraw.cs" />
+    <Compile Include="..\ModShared\core\NameCleaner.cs" Link="NameCleaner.cs" />
+    <Compile Include="..\ModShared\core\StaminaProjection.cs" Link="StaminaProjection.cs" />
+    <Compile Include="..\ModShared\core\CardStyles.cs" Link="CardStyles.cs" />
+    <Compile Include="..\ModShared\ktc\ScreenViewport.cs" Link="ScreenViewport.cs" />
+    <Compile Include="..\ModShared\ktc\MapNames.cs" Link="MapNames.cs" />
+    <Compile Include="..\ModShared\ktc\MapFamilies.cs" Link="MapFamilies.cs" />
+    <Compile Include="..\ModShared\ktc\MapNameTexts.cs" Link="MapNameTexts.cs" />
+  </ItemGroup>
+
+</Project>

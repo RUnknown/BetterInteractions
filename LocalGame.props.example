@@ -1,0 +1,8 @@
+<Project>
+
+  <!-- 复制到仓库根并改名为 LocalGame.props；该文件不入库。 -->
+  <PropertyGroup>
+    <GameBepInExRoot>/path/to/Kingdom Two Crowns/BepInEx</GameBepInExRoot>
+  </PropertyGroup>
+
+</Project>
