@@ -29,6 +29,7 @@ internal static class NearbyAnchor
     /// <summary>收集本机各槽位当前选中 payable 的锚点；绝不抛异常。</summary>
     internal static void Collect(NearbyAnchorResult[] buffer, bool[] hasResult)
     {
+        if (buffer == null || hasResult == null || buffer.Length < Slots || hasResult.Length < Slots) return;
         var time = Time.unscaledTime;
         if (time == _cachedTime)
         {

@@ -10,8 +10,8 @@ param(
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
-$expectedSteps = 20
-if ($StaticOnly) { $expectedSteps = 19 }
+$expectedSteps = 23
+if ($StaticOnly) { $expectedSteps = 22 }
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '../../..')
 $pluginDir = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -84,8 +84,14 @@ $inputHits = @([regex]::Matches($compileText, $inputPattern))
 if ($inputHits.Count -eq 0) { Step-Pass 'input' '无 UnityEngine.Input / KeyCode / GetKey / GetButton' }
 else { Step-Fail 'input' "命中 $($inputHits.Count) 处" }
 
-# 6 补丁参数：只改第二参数，第三参数不进 Prefix
+# 5b 随机源：撒币节奏走插件内 LCG，不消费游戏全局随机序列
 $hold = Read-Source 'HoldBuy.cs'
+$randomHits = @([regex]::Matches($compileText, '\bUnityEngine\.Random\b'))
+$randomOk = $randomHits.Count -eq 0 -and $hold -match '_rng \* 1664525u'
+if ($randomOk) { Step-Pass 'random-source' '无 UnityEngine.Random；撒币间隔由插件内 LCG 生成' }
+else { Step-Fail 'random-source' "UnityEngine.Random 命中 $($randomHits.Count) 处；插件内 LCG 接线=$($hold -match '_rng \* 1664525u')" }
+
+# 6 补丁参数：只改第二参数，第三参数不进 Prefix
 $patchOk = $hold -match '\[HarmonyPatch\(typeof\(Player\), "UpdatePayState", new\[\] \{ typeof\(bool\), typeof\(bool\), typeof\(bool\) \}\)\]' -and
     $hold -match 'private static void Prefix\(Player __instance, bool payKey, ref bool payKeyDown\)' -and
     $hold -notmatch 'usingTouch'
@@ -97,9 +103,10 @@ $r1Ok = $hold -match 'var target = player\.selectedPayable;' -and
     $hold -match 'InteractionTarget\.HasVisibleIcons\(player, target\)' -and
     $hold -match 'target\.CanPay\(player\)' -and
     $hold -match 'InstanceIdOf\(target\) == state\.TargetId' -and
-    $hold -notmatch 'PlayerPayPoint|playerPayDistance|CanSelect|ActionState\.Run'
-if ($r1Ok) { Step-Pass 'R1' '续买目标 = selectedPayable + 原生指示器 + CanPay；无距离副本' }
-else { Step-Fail 'R1' '续买目标判据仍混入距离/动作态副本' }
+    $hold -notmatch 'PlayerPayPoint|playerPayDistance|CanSelect|ActionState\.Run' -and
+    $hold -notmatch 'GetClosestPayable|PayableRange'
+if ($r1Ok) { Step-Pass 'R1' '续买目标 = selectedPayable + 原生指示器 + CanPay；无距离/邻近查询副本' }
+else { Step-Fail 'R1' '续买目标判据仍混入距离/动作态副本，或仍用固定半径查目标' }
 
 # 7b 目标来源与标签同源
 $interaction = Read-Source 'Data/InteractionTarget.cs'
@@ -161,7 +168,8 @@ try {
         @{ Set=@{PayKey=$false; HasTarget=$false}; Want=$false },
         @{ Set=@{PayKeyDown=$true; HasTarget=$false}; Want=$false },
         @{ Set=@{PayState=7; HasTarget=$false}; Want=$false },
-        @{ Set=@{HasTarget=$true}; Want=$false },
+        @{ Set=@{HasTarget=$true; TargetVisible=$true}; Want=$false },
+        @{ Set=@{HasTarget=$true; TargetVisible=$false}; Want=$true },
         @{ Set=@{Armed=$false; HasTarget=$false}; Want=$false },
         @{ Set=@{CurrencyDroppingEnabled=$false; HasTarget=$false}; Want=$false },
         @{ Set=@{HasDroppableCurrency=$false; HasTarget=$false}; Want=$false },
@@ -171,13 +179,14 @@ try {
     $dropBad = @()
     foreach ($c in $dropCases) {
         $set = @{ PayKey=$true; PayKeyDown=$false; PayState=0; Armed=$true; Pending=$false;
-            HasTarget=$false; CurrencyDroppingEnabled=$true; HasDroppableCurrency=$true; RepeatBuySession=$false }
+            HasTarget=$false; TargetVisible=$false; CurrencyDroppingEnabled=$true; HasDroppableCurrency=$true;
+            RepeatBuySession=$false }
         foreach ($k in $c.Set.Keys) { $set[$k] = $c.Set[$k] }
         $got = [RepeatProbe.RepeatBuyRules]::DecideCoinThrow((New-Input $set))
         if ($got -ne $c.Want) { $dropBad += "got=$got want=$($c.Want)" }
     }
     if ($bad.Count -eq 0 -and $keep -and $dropBad.Count -eq 0) {
-        Step-Pass 'coin-throw' '空地按住持续撒币守卫通过'
+        Step-Pass 'coin-throw' '无交互面持续撒币；有交互面（含买不起）让路；有目标无指示器仍算空地'
     }
     else { Step-Fail 'coin-throw' "判定偏差：$($dropBad -join ',')" }
 }
@@ -245,6 +254,14 @@ $hostOk = $hostSrc -match 'SampleInterval = 1f' -and $hostSrc -match 'game\.curr
 if ($hostOk) { Step-Pass 'host' '1 Hz / 岛号 / 首次 0 / Repaint / F5 / 卸载均在位' }
 else { Step-Fail 'host' '宿主生命周期断言缺项' }
 
+# 11b 联机权威：补丁只作用于有本地控制权的席位，会话起点可自证两席位身份
+$coopHits = @([regex]::Matches($hold, '!player\.hasLocalAuthority')).Count
+$logOk = $hostSrc -match 'p1=' -and $hostSrc -match 'p2=' -and
+    $hostSrc -match 'hasLocalAuthority' -and $hostSrc -match 'pid='
+$coopOk = $coopHits -ge 2 -and $logOk
+if ($coopOk) { Step-Pass 'coop-authority' "Prefix/Postfix 各一处本地权威守卫；会话行输出 p1/p2 的 present/local 与 pid" }
+else { Step-Fail 'coop-authority' "守卫命中 $coopHits 次；会话身份行缺项=$(-not $logOk)" }
+
 # 11 名称表与 Free 删除
 $names = Get-Content -LiteralPath (Join-Path $pluginDir '../ModShared/ktc/MapNameTexts.cs') -Raw -Encoding UTF8
 $en = [regex]::Matches($names, '\{ "name\.', 'IgnoreCase').Count
@@ -269,9 +286,10 @@ $anchor = Read-Source 'Data/NearbyAnchor.cs'
 $resetOk = $label -match '_generation !== _generation|generation != _generation' -and
     $label -match 'Array\.Clear\(_nameContent' -and
     $anchor -match '_cachedTime = float\.NegativeInfinity' -and
-    $anchor -match 'CachedHasResult\[i\] = false'
-if ($resetOk) { Step-Pass 'reset' '代次自检 + 文本/锚点帧缓存完整清零' }
-else { Step-Fail 'reset' 'Reset 未清完整帧缓存' }
+    $anchor -match 'CachedHasResult\[i\] = false' -and
+    $anchor -match 'buffer\.Length < Slots'
+if ($resetOk) { Step-Pass 'reset' '代次自检 + 帧缓存清零 + 缓冲区长度守卫' }
+else { Step-Fail 'reset' 'Reset 未清完整帧缓存，或缺缓冲区长度守卫' }
 
 # 绘制故障冷却重试：瞬时异常不永久停绘，冷却态随代次归零，日志按累计节流
 try {
@@ -332,17 +350,26 @@ try {
     $iPayState = $hold.IndexOf('if (input.PayState != RepeatBuyRules.PayStateNone')
     $iCurrency = $hold.IndexOf('input.CurrencyDroppingEnabled =')
     $iTarget = if ($iPayState -ge 0) { $hold.IndexOf('if (!target)', $iPayState) } else { -1 }
+    $iHasTarget = $hold.IndexOf('input.HasTarget = true;')
+    $iVisible = $hold.IndexOf('input.TargetVisible = InteractionTarget.HasVisibleIcons(player, target);')
+    $iPendingReturn = $hold.IndexOf('if (!input.Pending) return input;')
+    $iAfter = $hold.IndexOf('internal void AfterCall')
+    $iLock = $hold.IndexOf('ShouldLockBuySession(state.Armed, current)')
+    $lockOk = $iAfter -ge 0 -and $iLock -gt $iAfter
     $sessionOk = $iSession -ge 0 -and $iSession -lt $iPace -and
-        $hold -notmatch 'if \(player\.selectedPayable\) state\.RepeatBuySession'
+        $hold -notmatch 'if \(player\.selectedPayable\) state\.RepeatBuySession' -and $lockOk
     $propOk = $iCurrency -gt $iPayState -and $iCurrency -lt $iTarget
-    $sourceOk = $sessionOk -and $propOk -and $iGuard -gt $iPace -and $iPress -gt $iGuard -and
+    # 交互面事实必须先于 Pending 早退：否则"有目标但还没成交"会被撒币判定当成空地
+    $orderOk = $iHasTarget -gt $iTarget -and $iHasTarget -lt $iPendingReturn -and
+        $iVisible -gt $iHasTarget -and $iVisible -lt $iPendingReturn
+    $sourceOk = $sessionOk -and $propOk -and $orderOk -and $iGuard -gt $iPace -and $iPress -gt $iGuard -and
         $iShould -gt $iGuard -and $iShould -lt $iNext -and
-        $hold -match 'GetClosestPayable\(' -and $hold -match 'PayableRange = 0\.5f' -and
+        $hold -notmatch 'GetClosestPayable\(' -and $hold -notmatch 'PayableRange' -and
         $hold -match 'target\.CanPay\(player\)' -and $hold -match 'HasCurrency\(target\.Currency\)'
     if ($buyBad.Count -eq 0 -and $sourceOk) {
-        Step-Pass 'coin-buy-guard' '会开交易时让路，撒币判定与下一次冷却同源'
+        Step-Pass 'coin-buy-guard' '交互面先于 Pending 采集；成交即锁会话；让路同源；判定与冷却同源'
     }
-    else { Step-Fail 'coin-buy-guard' "判定偏差：$($buyBad -join ',')；source=$sourceOk" }
+    else { Step-Fail 'coin-buy-guard' "判定偏差：$($buyBad -join ',')；source=$sourceOk order=$orderOk lock=$lockOk" }
 }
 catch { Step-Fail 'coin-buy-guard' "编译/执行失败：$_" }
 
@@ -385,6 +412,17 @@ try {
     }
 }
 catch { Step-Fail 'i18n-runtime' "检查失败：$_" }
+
+# 21 属性：穷举判定链、Pending 守恒、目标锁存、撒币互斥与限速、布局/包围盒、语言判定
+try {
+    . (Join-Path $PSScriptRoot 'property.ps1')
+    $prop = Invoke-PropertyChecks
+    if ($prop.Ok) {
+        Step-Pass 'property' "穷举 $($prop.Checks) 次判定：判定链/守恒/锁存/撒币/限速/布局/包围盒/语言全部成立；变异反能力已判红；$($prop.Notes.Count) 条反例见证按预期复现"
+    }
+    else { Step-Fail 'property' (($prop.Failures | Select-Object -First 5) -join '；') }
+}
+catch { Step-Fail 'property' "执行失败：$_" }
 
 if ($failed.Count -gt 0) {
     "失败 $($failed.Count)/$expectedSteps：$($failed -join '、')"

@@ -28,7 +28,7 @@ public sealed class Plugin : BasePlugin
     public const string PluginName = "更好的交互";
 
     /// <summary>当前版本；与工程文件 <c>Version</c> 保持一致。</summary>
-    public const string PluginVersion = "1.0.1";
+    public const string PluginVersion = "1.0.2";
 
     /// <summary>本插件持有的 Harmony 实例；宿主最终卸载时按 GUID 撤销。</summary>
     internal static Harmony Harmony;

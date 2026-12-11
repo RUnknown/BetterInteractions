@@ -12,16 +12,18 @@ namespace KingdomMod.BetterInteractions;
 /// 唯一写入面是 <c>Player.UpdatePayState</c> 的第二参数 <c>payKeyDown</c>；第三参数保持原值。
 /// 目标判据与附近标签同源：当前 <c>selectedPayable</c> 且有本地货币指示器。目标清空或指示器
 /// 消失时保留 Pending，同一目标恢复后继续；换对象或松手才中断。不再叠加距离/动作态副本。
-/// 撒币沿与原生支付同源，会开交易时让路；松开后重新按下才进入新的交互会话。
+/// 撒币只在没有原生交互面时发生——目标是 <c>selectedPayable</c> 且带本地货币指示器即算交互面，
+/// 买不起或暂不可支付时同样算，因此不会在目标脚下撒钱。本次按住只要成交过一笔就锁定为购买会话，
+/// 后续不再撒币，不依赖按下瞬间对"会不会开交易"的预测。撒币节奏由插件内 LCG 生成，
+/// 不消费游戏全局随机序列。松开后重新按下才进入新的交互会话。
 /// </remarks>
 public sealed class HoldBuy
 {
     /// <summary>补丁转发实例；未装配时静默。</summary>
     internal static HoldBuy Instance;
 
-    private const float PayableRange = 0.5f;
-
     private readonly Dictionary<int, RepeatBuyState> _states = new Dictionary<int, RepeatBuyState>(2);
+    private uint _rng = 0x9E3779B9u;
     private int _throws;
 
     private HoldBuy()
@@ -46,7 +48,7 @@ public sealed class HoldBuy
     {
         try
         {
-            if (player == null) return;
+            if (player == null || !player.hasLocalAuthority) return;
             var key = player.playerId;
             var token = player.GetInstanceID();
             var state = _states.TryGetValue(key, out var s) ? s : default;
@@ -83,8 +85,7 @@ public sealed class HoldBuy
             if (RepeatBuyRules.CoinThrowCandidate(input, now, state.CoinHeldUntil, state.CoinNextAt))
             {
                 input.NativeWouldBuy = WouldStartTransaction(player);
-                var decision = RepeatBuyRules.ResolveCoinThrow(input, now,
-                    UnityEngine.Random.Range(0.12f, 0.20f));
+                var decision = RepeatBuyRules.ResolveCoinThrow(input, now, NextCoinDelay());
                 state.CoinNextAt = decision.NextAt;
                 if (decision.ShouldFire)
                 {
@@ -114,15 +115,24 @@ public sealed class HoldBuy
         }
     }
 
-    /// <summary>原生支付路径同一半径下，本帧按下沿是否会开交易。</summary>
+    /// <summary>本帧按下沿是否会开交易。</summary>
+    /// <remarks>
+    /// 判据与交互面同源：原生选中且有本地货币指示器的目标才算；不再用固定半径另行找目标，
+    /// 否则预测会与原生选择分叉——可付距离由目标自己携带，不是全局常量。
+    /// </remarks>
     private static bool WouldStartTransaction(Player player)
     {
-        var managers = Managers._Inst;
-        if (!managers || !managers.payables) return false;
-        var target = managers.payables.GetClosestPayable(player.transform.position.x, PayableRange, player);
-        if (!target) return false;
+        var target = player.selectedPayable;
+        if (!target || !InteractionTarget.HasVisibleIcons(player, target)) return false;
         var wallet = player.wallet;
         return target.CanPay(player) && wallet != null && wallet.HasCurrency(target.Currency);
+    }
+
+    /// <summary>撒币间隔（0.12–0.20s）由插件内 LCG 生成，不推进游戏全局随机序列。</summary>
+    private float NextCoinDelay()
+    {
+        _rng = _rng * 1664525u + 1013904223u;
+        return 0.12f + (_rng >> 8) * (1f / 16777216f) * 0.08f;
     }
 
     /// <summary>后缀：观察 Completed→None，锁存交易态目标并置位 Pending。</summary>
@@ -130,7 +140,7 @@ public sealed class HoldBuy
     {
         try
         {
-            if (player == null) return;
+            if (player == null || !player.hasLocalAuthority) return;
             var key = player.playerId;
             var token = player.GetInstanceID();
             var state = _states.TryGetValue(key, out var s) ? s : default;
@@ -143,6 +153,10 @@ public sealed class HoldBuy
             var current = (int)player._payState;
             var completing = player._completingPayable;
             state.TargetId = RepeatBuyRules.LatchTargetId(state.TargetId, current, InstanceIdOf(completing));
+            if (RepeatBuyRules.ShouldLockBuySession(state.Armed, current))
+            {
+                state.RepeatBuySession = true;
+            }
             if (state.HasObserved && RepeatBuyRules.ShouldArmPending(state.PrevState, current, state.Armed))
             {
                 state.Pending = true;
@@ -158,7 +172,11 @@ public sealed class HoldBuy
         }
     }
 
-    /// <summary>组装判定输入；守卫不成立时不消费 Pending。</summary>
+    /// <summary>组装判定输入；交互面事实先于 Pending 采集，守卫不成立时不消费 Pending。</summary>
+    /// <remarks>
+    /// <c>HasTarget</c> 与 <c>TargetVisible</c> 是原生交互面事实，必须先于 <c>Pending</c> 早退赋值：
+    /// 否则"选中了目标但还没完成过一笔"会被撒币判定当成空地。
+    /// </remarks>
     private RepeatBuyInput BuildInput(Player player, int key, int token, bool payKey, bool payKeyDown,
         RepeatBuyState state)
     {
@@ -176,15 +194,12 @@ public sealed class HoldBuy
         if (input.PayState != RepeatBuyRules.PayStateNone || !input.Armed) return input;
         input.CurrencyDroppingEnabled = player.currencyDroppingEnabled;
         input.HasDroppableCurrency = wallet != null && wallet.HasDroppableCurrency;
-        if (!target)
-        {
-            input.HasTarget = false;
-            return input;
-        }
-        if (!input.Pending) return input;
+        if (!target) return input;
 
         input.HasTarget = true;
         input.TargetVisible = InteractionTarget.HasVisibleIcons(player, target);
+        if (!input.Pending) return input;
+
         input.SameTarget = state.TargetId != 0 && InstanceIdOf(target) == state.TargetId;
         input.CanPay = target.CanPay(player);
         input.HasCurrency = wallet != null && wallet.HasCurrency(target.Currency);
@@ -194,12 +209,12 @@ public sealed class HoldBuy
     /// <summary>目标身份；0 表示空对象。</summary>
     internal static int InstanceIdOf(Payable payable) => payable ? payable.GetInstanceID() : 0;
 
-    /// <summary>异常一律放行原逻辑；日志节流，首次与每 100 次一条。</summary>
+    /// <summary>异常一律放行原逻辑；首次带完整异常，之后每 100 次一条。</summary>
     private void LogThrowThrottled(Exception ex, string stage)
     {
         _throws++;
         if (_throws != 1 && _throws % 100 != 0) return;
-        Plugin.Instance?.Log.LogWarning($"[BetterInteractions] 长按续买{stage}异常（累计 {_throws} 次）：{ex.Message}"); // i18n-exempt: 日志
+        Plugin.Instance?.Log.LogWarning($"[BetterInteractions] 长按续买{stage}异常（累计 {_throws} 次）：{ex}"); // i18n-exempt: 日志
     }
 }
 

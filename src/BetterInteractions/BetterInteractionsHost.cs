@@ -27,6 +27,7 @@ public sealed class BetterInteractionsHost : MonoBehaviour
     private int _land;
     private int _generation;
     private bool _yieldLogged;
+    private bool _identityLogged;
 
     private void Awake()
     {
@@ -94,11 +95,48 @@ public sealed class BetterInteractionsHost : MonoBehaviour
         if (playing && !_wasPlaying) reset = true;
         _wasPlaying = playing;
         _playing = playing;
-        if (!reset) return;
+        if (!reset)
+        {
+            if (playing && !_identityLogged) _identityLogged = LogSession(land);
+            return;
+        }
 
         _generation++;
         HoldBuy.ResetAll();
         _nearby.Reset();
+        _identityLogged = false;
+    }
+
+    /// <summary>会话起点记一行两席位的在场/本地控制权，用于确认补丁只作用于本机玩家。</summary>
+    /// <remarks>玩家尚未生成时返回 false，下一次采样重试；只在会话复位后尝试一次成功。</remarks>
+    private bool LogSession(int land)
+    {
+        try
+        {
+            var managers = Managers._Inst;
+            if (!managers) return false;
+            var kingdom = managers.kingdom;
+            if (kingdom == null) return false;
+            var p1 = kingdom.playerOne;
+            var p2 = kingdom.playerTwo;
+            var p1Present = p1 && p1.gameObject.activeInHierarchy;
+            var p2Present = p2 && p2.gameObject.activeInHierarchy;
+            if (!p1Present && !p2Present) return false;
+            var p1Local = p1Present && p1.hasLocalAuthority;
+            var p2Local = p2Present && p2.hasLocalAuthority;
+            var pid = p1Local ? p1.playerId : (p2Local ? p2.playerId : -1);
+            var state = managers.game ? managers.game.state.ToString() : "no-game";
+            Plugin.Instance?.Log.LogInfo("[BetterInteractions] 会话：" + state + " land=" + land
+                + " p1=" + (p1Present ? 1 : 0) + "/" + (p1Local ? 1 : 0)
+                + " p2=" + (p2Present ? 1 : 0) + "/" + (p2Local ? 1 : 0)
+                + " pid=" + pid); // i18n-exempt: 日志
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Plugin.Instance?.Log.LogWarning("[BetterInteractions] 会话身份采样失败：" + ex.Message); // i18n-exempt: 日志
+            return false;
+        }
     }
 
     /// <summary>只在正常 Repaint 绘制；F5 配置菜单打开时无条件让位。</summary>

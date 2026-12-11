@@ -36,13 +36,14 @@ internal static class RepeatBuyRules
         return RepeatBuyVerdict.Proceed;
     }
 
-    /// <summary>无交互目标且本帧按下沿不会开交易时，是否伪造沿持续撒币。</summary>
+    /// <summary>无原生交互面且本帧按下沿不会开交易时，是否伪造沿持续撒币。</summary>
+    /// <remarks>交互面 = 原生选中目标 + 本地货币指示器；买不起或暂不可支付仍算交互面。</remarks>
     internal static bool DecideCoinThrow(RepeatBuyInput input)
         => input.PayKey
         && !input.PayKeyDown
         && input.Armed
         && input.PayState == PayStateNone
-        && !input.HasTarget
+        && (!input.HasTarget || !input.TargetVisible)
         && !input.RepeatBuySession
         && !input.NativeWouldBuy
         && input.CurrencyDroppingEnabled
@@ -74,6 +75,10 @@ internal static class RepeatBuyRules
     /// <summary>上一帧 Completed、本帧 None 时才置位 Pending。</summary>
     internal static bool ShouldArmPending(int prevState, int curState, bool armed)
         => armed && prevState == PayStateCompleted && curState == PayStateNone;
+
+    /// <summary>观察到一笔成交即把本次按住锁定为购买会话，此后不再撒币。</summary>
+    internal static bool ShouldLockBuySession(bool armed, int payState)
+        => armed && payState == PayStateCompleted;
 
     /// <summary>交易态（投币中 / 投满待结算）才可以锁存目标身份。</summary>
     internal static bool HoldsTarget(int payState)
@@ -117,7 +122,7 @@ internal struct RepeatBuyInput
     /// <summary>上一笔成交后等待续买。</summary>
     public bool Pending;
 
-    /// <summary>当前存在可支付目标。</summary>
+    /// <summary>当前存在原生选中目标（不判是否买得起）。</summary>
     public bool HasTarget;
 
     /// <summary>目标有本地货币指示器，即交互标签会显示。</summary>
